@@ -52,6 +52,10 @@ import forestNoise1 from './assets/forest-noise-1.svg?url';
 import forestNoise2 from './assets/forest-noise-2.svg?url';
 import forestNoise3 from './assets/forest-noise-3.svg?url';
 import forestNoise4 from './assets/forest-noise-4.svg?url';
+import rockNoise1 from './assets/rock-noise-1.svg?url';
+import rockNoise2 from './assets/rock-noise-2.svg?url';
+import rockNoise3 from './assets/rock-noise-3.svg?url';
+import rockNoise4 from './assets/rock-noise-4.svg?url';
 import RoadRatingModal from './RoadRatingModal';
 import { BIKE_LABELS } from './BikeTypeSlider';
 import {
@@ -147,6 +151,50 @@ function removeMapSource(map: maplibregl.Map, sourceId: string, layerId?: string
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+interface LandcoverTexture {
+  id: string;
+  url: string;
+  translate: [number, number];
+}
+
+/**
+ * Overlay a landcover class (wood, rock, …) with static noise textures,
+ * offset against each other so the pattern does not look tiled.
+ */
+function addLandcoverNoise(
+  m: maplibregl.Map,
+  filterClass: string,
+  textures: LandcoverTexture[],
+  isDestroyed: () => boolean,
+): void {
+  Promise.all(textures.map((texture) => new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(`Could not load ${texture.id}`));
+    image.src = texture.url;
+  }))).then((images) => {
+    if (isDestroyed()) return;
+    textures.forEach((texture, index) => {
+      if (!m.hasImage(texture.id)) m.addImage(texture.id, images[index], { pixelRatio: 1 });
+      m.addLayer(
+        {
+          id: texture.id,
+          type: 'fill',
+          source: 'openmaptiles',
+          'source-layer': 'landcover',
+          filter: ['==', ['get', 'class'], filterClass],
+          paint: {
+            'fill-pattern': texture.id,
+            'fill-opacity': 0.16,
+            'fill-translate': texture.translate,
+          },
+        },
+        'water',
+      );
+    });
+  }).catch(() => {});
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -837,7 +885,7 @@ export default function Map() {
       if (savedCamera && !cameraToRestore) setMapCamera(null);
       map = new maplibregl.Map({
         container,
-        style: `${TILESERVER_URL}/styles/basic/style.json?v=2`,
+        style: `${TILESERVER_URL}/styles/basic/style.json?v=3`,
         center: cameraToRestore
           ? [cameraToRestore.lon, cameraToRestore.lat]
           : [15.47, 49.82], // [lng, lat]
@@ -1068,38 +1116,21 @@ export default function Map() {
       // Darken forests and overlay four static textures without generating pixels on startup.
       if (m.getLayer('landcover_wood')) {
         m.setPaintProperty('landcover_wood', 'fill-color', '#98aa70');
-        const textures = [
-          { id: 'forest-noise-1', url: forestNoise1, translate: [0, 0] as [number, number] },
-          { id: 'forest-noise-2', url: forestNoise2, translate: [17, -11] as [number, number] },
-          { id: 'forest-noise-3', url: forestNoise3, translate: [-23, 19] as [number, number] },
-          { id: 'forest-noise-4', url: forestNoise4, translate: [31, 7] as [number, number] },
-        ];
-        Promise.all(textures.map((texture) => new Promise<HTMLImageElement>((resolve, reject) => {
-          const image = new Image();
-          image.onload = () => resolve(image);
-          image.onerror = () => reject(new Error(`Could not load ${texture.id}`));
-          image.src = texture.url;
-        }))).then((images) => {
-          if (destroyed) return;
-          textures.forEach((texture, index) => {
-            if (!m.hasImage(texture.id)) m.addImage(texture.id, images[index], { pixelRatio: 1 });
-            m.addLayer(
-              {
-                id: texture.id,
-                type: 'fill',
-                source: 'openmaptiles',
-                'source-layer': 'landcover',
-                filter: ['==', ['get', 'class'], 'wood'],
-                paint: {
-                  'fill-pattern': texture.id,
-                  'fill-opacity': 0.16,
-                  'fill-translate': texture.translate,
-                },
-              },
-              'water',
-            );
-          });
-        }).catch(() => {});
+        addLandcoverNoise(m, 'wood', [
+          { id: 'forest-noise-1', url: forestNoise1, translate: [0, 0] },
+          { id: 'forest-noise-2', url: forestNoise2, translate: [17, -11] },
+          { id: 'forest-noise-3', url: forestNoise3, translate: [-23, 19] },
+          { id: 'forest-noise-4', url: forestNoise4, translate: [31, 7] },
+        ], () => destroyed);
+      }
+      // Bare rock and scree in gray, with the same noise treatment as forests.
+      if (m.getLayer('landcover_rock')) {
+        addLandcoverNoise(m, 'rock', [
+          { id: 'rock-noise-1', url: rockNoise1, translate: [0, 0] },
+          { id: 'rock-noise-2', url: rockNoise2, translate: [13, -9] },
+          { id: 'rock-noise-3', url: rockNoise3, translate: [-19, 15] },
+          { id: 'rock-noise-4', url: rockNoise4, translate: [27, 5] },
+        ], () => destroyed);
       }
       geoLog('map loaded', {
         styleLoaded: Boolean(m.isStyleLoaded()),
