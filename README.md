@@ -6,6 +6,7 @@ Tohle repo vzniklo spoluprací s Codex kde jsem já nastavil jakou architekturu 
 Všechno ale zdaleka není čisté jak bych si přál, do budu spíše než nové funkce znovu procházet existující kod a hledat vylepšení tak aby se v tom vyznal každý.
 
 Pokud narazíte na chybu, budu vděčný za repport do `Issues`. 
+U chyby prosím uveďte souřadnice nebo odkaz na trasu a prohlížeč, ve kterém se projevila.
 Hlašte klidně i návrhy na zlepšení trasování, takový report by měl obsahovat počáteční a konečný bod, vybrané parametry a navrženou vs požadovanou trasu.
 
 <p>
