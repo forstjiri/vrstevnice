@@ -58,8 +58,10 @@ function saveVotes(bikes: (BikeType | null)[]) {
   });
 }
 
-async function requestFor(bikeType: BikeType, useRoadRatings = true) {
-  const roads = useRoadRatings ? await getVotedRoadsInCorridor(stops, 200, bikeType) : [];
+async function requestFor(bikeType: BikeType, useRoadRatings = true, requestingIp = 'test-0') {
+  const roads = useRoadRatings
+    ? await getVotedRoadsInCorridor(stops, 200, bikeType, requestingIp)
+    : [];
   const buckets = bucketizeRoads(roads);
   const model = buildCustomModel(0, 1, 0, buckets);
   // The disposable graph has noop elevation, just like the existing exact-ID tests.
@@ -67,8 +69,8 @@ async function requestFor(bikeType: BikeType, useRoadRatings = true) {
   return { model, buckets };
 }
 
-async function routeFor(bikeType: BikeType, useRoadRatings = true) {
-  const { model, buckets } = await requestFor(bikeType, useRoadRatings);
+async function routeFor(bikeType: BikeType, useRoadRatings = true, requestingIp = 'test-0') {
+  const { model, buckets } = await requestFor(bikeType, useRoadRatings, requestingIp);
   const body: GHRouteRequest = {
     points: [start, end],
     profile: 'bike',
@@ -107,6 +109,13 @@ function expectDetour(ids: number[]) {
 }
 
 describe('minimum-bike SQLite → custom model → GraphHopper routing', () => {
+  it('applies the requesting user’s own vote before community consensus', async () => {
+    saveVotes(['mtb']);
+    const route = await routeFor('gravel');
+    expect(route.buckets).toEqual([{ multiplier: 0.2, wayIds: [1001] }]);
+    expectDetour(route.ids);
+  });
+
   it.each([...BIKE_TYPES])('ignores the selected %s bike on community opt-out', async (bike) => {
     saveVotes(Array<BikeType>(10).fill('mtb'));
     const route = await routeFor(bike, false);
@@ -124,7 +133,7 @@ describe('minimum-bike SQLite → custom model → GraphHopper routing', () => {
 
   it.each([5, 9])('applies only weak avoidance with %i explicit recommendations', async (count) => {
     saveVotes(Array<BikeType>(count).fill('mtb'));
-    const route = await routeFor('gravel');
+    const route = await routeFor('gravel', true, 'not-a-voter');
     expect(route.buckets).toEqual([{ multiplier: 0.8, wayIds: [1001] }]);
     expect(route.model.priority.at(-1)).toEqual({ if: 'osm_way_id == 1001', multiply_by: '0.8' });
     // This ~90m segment is too short for weak avoidance to justify the detour.
@@ -134,7 +143,7 @@ describe('minimum-bike SQLite → custom model → GraphHopper routing', () => {
   it.each([...BIKE_TYPES])('routes %s correctly with ten minimum-MTB votes', async (bike) => {
     saveVotes(Array<BikeType>(10).fill('mtb'));
     const baseline = await routeFor(bike, false);
-    const route = await routeFor(bike);
+    const route = await routeFor(bike, true, 'not-a-voter');
     if (bike === 'road' || bike === 'gravel') {
       expect(route.buckets).toEqual([{ multiplier: 0.2, wayIds: [1001] }]);
       expectDetour(route.ids);
@@ -148,7 +157,7 @@ describe('minimum-bike SQLite → custom model → GraphHopper routing', () => {
 
   it('reroutes with a seven-of-ten consensus, less strongly than unanimity', async () => {
     saveVotes([...Array<BikeType>(7).fill('mtb'), ...Array<BikeType>(3).fill('gravel')]);
-    const route = await routeFor('gravel');
+    const route = await routeFor('gravel', true, 'not-a-voter');
     expect(route.buckets).toEqual([{ multiplier: 0.38, wayIds: [1001] }]);
     expectDetour(route.ids);
   });
@@ -157,14 +166,14 @@ describe('minimum-bike SQLite → custom model → GraphHopper routing', () => {
     saveVotes([
       ...Array<BikeType>(count).fill('mtb'), ...Array<BikeType>(10 - count).fill('gravel'),
     ]);
-    const route = await routeFor('gravel');
+    const route = await routeFor('gravel', true, 'not-a-voter');
     expect(route.buckets[0].multiplier).toBeGreaterThanOrEqual(1);
     expectDirect(route.ids);
   });
 
   it('does not count legacy recommendations toward bike-specific confidence', async () => {
     saveVotes([...Array<BikeType>(4).fill('mtb'), ...Array<null>(20).fill(null)]);
-    const route = await routeFor('road');
+    const route = await routeFor('road', true, 'not-a-voter');
     expect(route.buckets).toEqual([{ multiplier: 1.5, wayIds: [1001] }]);
     expectDirect(route.ids);
   });

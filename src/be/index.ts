@@ -6,7 +6,8 @@ import type {
   GeocodeResult,
   PhotonResponse,
   POILocation,
-  RoadRatingAggregate, RoadRatingBucket,
+  RoadRatingAggregate,
+  RoadRatingBucket,
 } from '@vrstevnice/shared';
 import { mapPhotonFeature, detectAndParseGPS } from '@vrstevnice/shared';
 import {
@@ -591,7 +592,12 @@ export const app = new Elysia({ prefix: '/api' })
 
   .post(
     '/route',
-    async ({ body, store }) => {
+    async ({
+      body,
+      store,
+      request,
+      server,
+    }) => {
       const { pino } = store as PinoStore;
       const {
         stops,
@@ -619,7 +625,8 @@ export const app = new Elysia({ prefix: '/api' })
         // Community routing is opt-in: never silently substitute an unrated
         // route when its persisted data, database, or model preparation fails.
         try {
-          const votedRoads = await getVotedRoadsInCorridor(stops, 200, bikeType);
+          const requestingIp = server?.requestIP(request)?.address ?? 'unknown';
+          const votedRoads = await getVotedRoadsInCorridor(stops, 200, bikeType, requestingIp);
           roadRatingBuckets = bucketizeRoads(votedRoads);
           pino.debug({ roadCount: votedRoads.length }, 'Community road ratings loaded');
         } catch (ratingErr) {

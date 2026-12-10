@@ -713,6 +713,7 @@ export async function getVotedRoadsInCorridor(
   stops: Stop[],
   limit = 200,
   bikeType: BikeType = 'gravel',
+  requestingIp?: string,
 ): Promise<{ wayId: number; multiplier: number; memberIds: number[] }[]> {
   const bounds = corridorBounds(stops);
   const roads = await db.select().from(ratedRoads).where(and(
@@ -770,7 +771,12 @@ export async function getVotedRoadsInCorridor(
     }
     return [{
       wayId: road.wayId,
-      multiplier: bikeAwareMultiplier(wayRatings, bikeType),
+      // The requesting user's own vote is immediately effective and takes
+      // precedence over the community median, without changing other users' routes.
+      multiplier: requestingIp
+        ? wayRatings.find((rating) => rating.ip === requestingIp)?.multiplier
+          ?? bikeAwareMultiplier(wayRatings, bikeType)
+        : bikeAwareMultiplier(wayRatings, bikeType),
       memberIds,
     }];
   });
