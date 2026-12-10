@@ -157,6 +157,10 @@ const roadRatingResponseSchema = t.Object({
   })),
 });
 
+function setCookie(name: string, value: string): string {
+  return `${name}=${value}`;
+}
+
 function ratingErrorResponse(message: string, status: number, retryAfterSec?: number): Response {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (retryAfterSec != null) headers['Retry-After'] = String(retryAfterSec);
@@ -195,6 +199,88 @@ const softWarnPlugin = new Elysia({
 });
 
 export const app = new Elysia({ prefix: '/api' })
+  .get('/auth/google', ({ set }) => {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const redirectUri = process.env.GOOGLE_REDIRECT_URI;
+    if (!clientId || !redirectUri) {
+      return httpStatus(503, { error: 'Google login is not configured' });
+    }
+    const state = crypto.randomUUID();
+    const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email profile', state });
+    set.headers['Set-Cookie'] = `${setCookie('google_oauth_state', state)}; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=600`;
+    return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+  })
+  .get('/auth/google/callback', async ({ query, request, set }) => {
+    const cookie = request.headers.get('cookie') ?? '';
+    const state = cookie.match(/(?:^|; )google_oauth_state=([^;]+)/)?.[1];
+    if (!query.code || !query.state || query.state !== state) {
+      return httpStatus(400, 'Invalid OAuth state');
+    }
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code: query.code,
+        client_id: process.env.GOOGLE_CLIENT_ID ?? '',
+        client_secret: process.env.GOOGLE_CLIENT_SECRET ?? '',
+        redirect_uri: process.env.GOOGLE_REDIRECT_URI ?? '',
+        grant_type: 'authorization_code',
+      }),
+    });
+    if (!tokenResponse.ok) return httpStatus(401, 'Google authentication failed');
+    const token = await tokenResponse.json() as { access_token: string };
+    const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${token.access_token}` },
+    });
+    if (!profileResponse.ok) return httpStatus(401, 'Google profile unavailable');
+    const profile = await profileResponse.json() as {
+      sub: string; name?: string; email?: string; picture?: string;
+    };
+    const payloadData = {
+      sub: profile.sub,
+      name: profile.name,
+      email: profile.email,
+      picture: profile.picture,
+      exp: Date.now() + 7 * 86400000,
+    };
+    const payload = Buffer.from(JSON.stringify(payloadData)).toString('base64url');
+    const secret = process.env.AUTH_SESSION_SECRET;
+    if (!secret) return httpStatus(503, 'Authentication is not configured');
+    const key = await crypto.subtle.importKey(
+      'raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+    );
+    const signature = await crypto.subtle.sign(
+      'HMAC', key, new TextEncoder().encode(payload),
+    );
+    const sig = Buffer.from(signature).toString('base64url');
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    set.headers['Set-Cookie'] = `${setCookie('vrstevnice_session', `${payload}.${sig}`)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${secure}`;
+    return Response.redirect('/');
+  })
+  .get('/auth/me', async ({ request }) => {
+    const value = request.headers.get('cookie')?.match(/(?:^|; )vrstevnice_session=([^;]+)/)?.[1];
+    if (!value) return { user: null };
+    const [payload, sig] = value.split('.');
+    const secret = process.env.AUTH_SESSION_SECRET;
+    if (!secret || !payload || !sig) return { user: null };
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    const valid = await crypto.subtle.verify(
+      'HMAC', key, Buffer.from(sig, 'base64url'), new TextEncoder().encode(payload),
+    );
+    if (!valid) return { user: null };
+    const user = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { exp: number };
+    return user.exp > Date.now() ? { user } : { user: null };
+  })
+  .post('/auth/logout', ({ set }) => {
+    set.headers['Set-Cookie'] = `${setCookie('vrstevnice_session', '')}; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+    return { ok: true };
+  })
   .use(
     cors({
       origin: EXTRA_CORS_ORIGINS.length > 0 ? EXTRA_CORS_ORIGINS : LOCAL_DEV_ORIGIN,

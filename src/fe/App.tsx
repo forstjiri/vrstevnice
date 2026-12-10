@@ -1,4 +1,9 @@
-import { createEffect, Show } from 'solid-js';
+import {
+  createEffect,
+  Show,
+  createSignal,
+  onMount,
+} from 'solid-js';
 import { Badge } from '@kobalte/core/badge';
 import { Button } from '@kobalte/core/button';
 import { Tabs } from '@kobalte/core/tabs';
@@ -8,11 +13,26 @@ import ElevationChart from './ElevationChart';
 import ShadowControls from './ShadowControls';
 import { mapControls } from './mapControlsStore';
 import {
-  planner, sheetOpen, setSheetOpen, activeTab, setActiveTab,
+  planner,
+  sheetOpen,
+  setSheetOpen,
+  activeTab,
+  setActiveTab,
 } from './appStore';
 
 export default function App() {
   const hasTerrainItems = () => mapControls.terrainOn || mapControls.hillshadeOn;
+  const [user, setUser] = createSignal<{ name?: string; email?: string } | null>(null);
+  const refreshUser = async () => {
+    try {
+      const response = await fetch('/api/auth/me', { credentials: 'include' });
+      const data = await response.json();
+      setUser(data.user);
+    } catch {
+      setUser(null);
+    }
+  };
+  onMount(refreshUser);
   let panel: HTMLElement | undefined;
   let opener = 'planner';
   let initialized = false;
@@ -44,6 +64,25 @@ export default function App() {
   return (
     <>
       <Map />
+      <div class="auth-control" aria-live="polite">
+        <Show
+          when={user()}
+          fallback={<a href="/api/auth/google">Přihlásit přes Google</a>}
+        >
+          <span>{user()?.name || user()?.email}</span>
+          <button
+            onClick={async () => {
+              await fetch('/api/auth/logout', {
+                method: 'POST',
+                credentials: 'include',
+              });
+              setUser(null);
+            }}
+          >
+            Odhlásit
+          </button>
+        </Show>
+      </div>
       <aside
         ref={panel}
         class={`workspace ${sheetOpen() ? 'workspace-is-open' : 'workspace-is-closed'}`}
