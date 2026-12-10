@@ -1,0 +1,29 @@
+name: Deploy
+
+# Ruční nasazení na produkci: Actions → Deploy → Run workflow.
+# Volá job v xyOps (magic link v secretu XYOPS_DEPLOY_URL). Job sám nasadí jen špičku main, a jen když má zelenou CI.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Nasadit přes xyOps
+        env:
+          XYOPS_DEPLOY_URL: ${{ secrets.XYOPS_DEPLOY_URL }}
+        run: |
+          set -euo pipefail
+          # Požadavek zůstane otevřený, dokud job neskončí (čekání na CI, build, nasazení).
+          curl -sS --max-time 2500 -X POST "$XYOPS_DEPLOY_URL" -o result.json
+          jq -r '.job.description // .description // "bez popisu"' result.json
+          jq -r '.job.output // empty' result.json
+          test "$(jq -r '.job.code // 1' result.json)" = "0"
