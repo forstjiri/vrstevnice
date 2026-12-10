@@ -713,6 +713,7 @@ export async function getVotedRoadsInCorridor(
   stops: Stop[],
   limit = 200,
   bikeType: BikeType = 'gravel',
+  requestingIp?: string,
 ): Promise<{ wayId: number; multiplier: number; memberIds: number[] }[]> {
   const bounds = corridorBounds(stops);
   const roads = await db.select().from(ratedRoads).where(and(
@@ -770,7 +771,9 @@ export async function getVotedRoadsInCorridor(
     }
     return [{
       wayId: road.wayId,
-      multiplier: bikeAwareMultiplier(wayRatings, bikeType),
+      multiplier: requestingIp && wayRatings.some((rating) => rating.ip === requestingIp)
+        ? wayRatings.find((rating) => rating.ip === requestingIp)!.multiplier
+        : bikeAwareMultiplier(wayRatings, bikeType),
       memberIds,
     }];
   });

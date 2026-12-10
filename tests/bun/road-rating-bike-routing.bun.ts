@@ -43,10 +43,17 @@ beforeEach(() => {
   `);
 });
 
-function saveVotes(bikes: (BikeType | null)[]) {
+function saveVotes(
+  bikes: (BikeType | null)[],
+  ownVote?: { type: 'prefer' | 'demote'; subtype: 'nice' | 'dangerous' },
+) {
   bikes.forEach((minimumBike, index) => {
     applySaveRating(rawSqlite, { wayId: 1001, memberIds: [1001], name: 'MTB shortcut' }, {
-      type: 'prefer', subtypes: ['nice'], minimumBike: minimumBike ?? 'mtb', ip: `test-${index}`,
+      type: ownVote && index === 0 ? ownVote.type : 'prefer',
+      subtypes: [ownVote && index === 0 ? ownVote.subtype : 'nice'],
+      minimumBike: ownVote && index === 0 && ownVote.type === 'demote'
+        ? undefined : minimumBike ?? 'mtb',
+      ip: `test-${index}`,
     }, {
       type: 'LineString', coordinates: [junction, targetEnd],
     }, [junction[1], junction[0]]);
@@ -58,8 +65,9 @@ function saveVotes(bikes: (BikeType | null)[]) {
   });
 }
 
-async function requestFor(bikeType: BikeType, useRoadRatings = true) {
-  const roads = useRoadRatings ? await getVotedRoadsInCorridor(stops, 200, bikeType) : [];
+async function requestFor(bikeType: BikeType, useRoadRatings = true, requestingIp?: string) {
+  const roads = useRoadRatings
+    ? await getVotedRoadsInCorridor(stops, 200, bikeType, requestingIp) : [];
   const buckets = bucketizeRoads(roads);
   const model = buildCustomModel(0, 1, 0, buckets);
   // The disposable graph has noop elevation, just like the existing exact-ID tests.
@@ -67,8 +75,8 @@ async function requestFor(bikeType: BikeType, useRoadRatings = true) {
   return { model, buckets };
 }
 
-async function routeFor(bikeType: BikeType, useRoadRatings = true) {
-  const { model, buckets } = await requestFor(bikeType, useRoadRatings);
+async function routeFor(bikeType: BikeType, useRoadRatings = true, requestingIp?: string) {
+  const { model, buckets } = await requestFor(bikeType, useRoadRatings, requestingIp);
   const body: GHRouteRequest = {
     points: [start, end],
     profile: 'bike',
@@ -160,6 +168,19 @@ describe('minimum-bike SQLite → custom model → GraphHopper routing', () => {
     const route = await routeFor('gravel');
     expect(route.buckets[0].multiplier).toBeGreaterThanOrEqual(1);
     expectDirect(route.ids);
+  });
+
+  it('applies the requesting user’s own vote without community consensus', async () => {
+    saveVotes(['mtb']);
+    const route = await routeFor('road', true, 'test-0');
+    expect(route.buckets).toEqual([{ multiplier: 1.5, wayIds: [1001] }]);
+  });
+
+  it('gives the requesting user’s vote precedence over opposite community consensus', async () => {
+    saveVotes([...Array<BikeType>(10).fill('mtb')], { type: 'demote', subtype: 'dangerous' });
+    const route = await routeFor('road', true, 'test-0');
+    expect(route.buckets).toEqual([{ multiplier: 0.2, wayIds: [1001] }]);
+    expectDetour(route.ids);
   });
 
   it('does not count legacy recommendations toward bike-specific confidence', async () => {
